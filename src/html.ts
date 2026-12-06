@@ -1402,7 +1402,30 @@ export function renderHome(params: {
           });
         }
 
+        // While a keyboard-initiated smooth scroll is in flight, the highlight
+        // observer must not touch the pointer: mid-scroll it sees intermediate
+        // entries and would overwrite the explicit navigation target. The guard
+        // stays up until scrolling has actually settled (no scroll events for a
+        // short quiet period) rather than for a fixed duration, because smooth
+        // scrolls of long entries or rapid repeated presses outlast any fixed
+        // timeout.
+        const SCROLL_SETTLE_MS = 150;
+        const SCROLL_START_GRACE_MS = 250;
         let scrollingToEntry = false;
+        let scrollSettleTimer = null;
+
+        const armScrollSettle = (ms) => {
+          if (scrollSettleTimer !== null) clearTimeout(scrollSettleTimer);
+          scrollSettleTimer = setTimeout(() => {
+            scrollSettleTimer = null;
+            scrollingToEntry = false;
+          }, ms);
+        };
+
+        const scrollSource = entriesContainer instanceof HTMLElement ? entriesContainer : window;
+        scrollSource.addEventListener("scroll", () => {
+          if (scrollingToEntry) armScrollSettle(SCROLL_SETTLE_MS);
+        }, { passive: true });
 
         const setCurrent = (idx) => {
           entries.forEach((el, i) => el.classList.toggle("current", i === idx));
@@ -1413,17 +1436,22 @@ export function renderHome(params: {
           const target = entries[idx];
           if (!target) return;
           scrollingToEntry = true;
+          // Fallback in case no scroll happens (already in position).
+          armScrollSettle(SCROLL_START_GRACE_MS);
           setCurrent(idx);
           target.focus({ preventScroll: true });
           if (entriesContainer instanceof HTMLElement) {
+            // Scroll to an absolute position computed from the live scroll
+            // offset. A relative scrollBy issued while a previous smooth scroll
+            // is still animating can be applied to that animation's destination
+            // instead of the current position, overshooting past entries.
             const rect = target.getBoundingClientRect();
             const containerRect = entriesContainer.getBoundingClientRect();
-            const offset = rect.top - containerRect.top - 8;
-            entriesContainer.scrollBy({ top: offset, behavior: "smooth" });
+            const top = entriesContainer.scrollTop + rect.top - containerRect.top - 8;
+            entriesContainer.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
           } else {
             target.scrollIntoView({ block: "start", behavior: "smooth" });
           }
-          setTimeout(() => { scrollingToEntry = false; }, 300);
         };
 
         const updateUnreadCounts = (feedId) => {
