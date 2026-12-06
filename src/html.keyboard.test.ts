@@ -246,4 +246,62 @@ describe("keyboard shortcuts", () => {
       ctx.restore();
     }
   });
+  it("keeps the keyboard target when the highlight observer fires mid-scroll", async () => {
+    const threeEntries = [
+      ...entries,
+      { ...entries[1], id: 23, guid: "third", url: "https://example.com/third", title: "Third entry", sort_key: 0 },
+    ];
+    const html = renderHome({ entries: threeEntries, feeds: [feed] });
+
+    const callbacks: IntersectionObserverCallback[] = [];
+    class CapturingObserver {
+      constructor(cb: IntersectionObserverCallback) {
+        callbacks.push(cb);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    }
+
+    const ctx = mountHtmlDocument(html, { intersectionObserverImpl: CapturingObserver as any });
+    try {
+      const container = ctx.document.querySelector<HTMLElement>("section.entries")!;
+      const entryEls = Array.from(ctx.document.querySelectorAll<HTMLElement>("article.entry"));
+      expect(entryEls.length).toBe(3);
+
+      // Fake mid-scroll layout: the first entry is still the topmost one in view.
+      const rect = (top: number, height: number) =>
+        ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON() {} }) as DOMRect;
+      container.getBoundingClientRect = () => rect(0, 600);
+      entryEls.forEach((el, i) => {
+        el.getBoundingClientRect = () => rect(i * 300, 300);
+      });
+
+      ctx.window.dispatchEvent(new ctx.window.KeyboardEvent("keydown", { key: "j" }));
+      expect(entryEls[1].classList.contains("current")).toBe(true);
+
+      // A long smooth scroll keeps emitting scroll events well past 300ms.
+      const highlightCallback = callbacks[1]!;
+      for (let t = 0; t < 8; t++) {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        container.dispatchEvent(new ctx.window.Event("scroll"));
+      }
+      highlightCallback([], {} as IntersectionObserver);
+
+      // The observer must not have yanked the pointer back to entry 0.
+      expect(entryEls[1].classList.contains("current")).toBe(true);
+      ctx.window.dispatchEvent(new ctx.window.KeyboardEvent("keydown", { key: "j" }));
+      expect(entryEls[2].classList.contains("current")).toBe(true);
+
+      // Once scrolling settles, the observer tracks user scrolling again.
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      highlightCallback([], {} as IntersectionObserver);
+      expect(entryEls[0].classList.contains("current")).toBe(true);
+    } finally {
+      ctx.restore();
+    }
+  });
 });
