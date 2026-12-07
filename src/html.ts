@@ -30,9 +30,30 @@ export function renderHome(params: {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // Apply a saved light/dark override before first paint to avoid a flash.
+      try {
+        var savedMode = localStorage.getItem("seymour-mode");
+        if (savedMode === "light" || savedMode === "dark") {
+          document.querySelector('meta[name="color-scheme"]').content = savedMode;
+        }
+      } catch (e) {}
+    </script>
     <link rel="icon" href="/favicon.ico" />
     <title>Seymour Reader</title>
     <style>
+      /* The color-scheme <meta> holds the user's override ("light"/"dark") or
+         "light dark" to follow the OS; map it onto the property so
+         light-dark() and native UI follow it. */
+      :root:has(> head > meta[name="color-scheme"][content="dark"]) {
+        color-scheme: dark;
+      }
+
+      :root:has(> head > meta[name="color-scheme"][content="light"]) {
+        color-scheme: light;
+      }
+
       :root {
         color-scheme: light dark;
         
@@ -208,11 +229,14 @@ export function renderHome(params: {
         user-select: none;
       }
 
-      .mode-toggle input {
+      /* Switch inputs stay in the accessibility tree and focus order; the
+         track/thumb spans draw them. */
+      .switch-input {
         position: absolute;
         opacity: 0;
         width: 0;
         height: 0;
+        margin: 0;
       }
 
       .mode-toggle-icon {
@@ -252,7 +276,8 @@ export function renderHome(params: {
         transform: translateX(16px);
       }
 
-      .mode-toggle:focus-within .mode-toggle-track {
+      .mode-toggle:has(.switch-input:focus-visible) .mode-toggle-track,
+      .zen-label:has(.switch-input:focus-visible) .zen-toggle-track {
         box-shadow: 0 0 0 2px var(--accent);
       }
 
@@ -707,14 +732,14 @@ export function renderHome(params: {
       }
 
       /* Dim feed images in dark mode so bright images aren't jarring. */
-      /* Manual dark mode: the toggle sets color-scheme inline on <html>. */
-      html[style*="color-scheme: dark"] .summary img {
+      /* Manual dark override. */
+      :root:has(> head > meta[name="color-scheme"][content="dark"]) .summary img {
         filter: brightness(50%);
       }
 
-      /* OS dark mode (auto), unless a manual light override is set inline. */
+      /* OS dark mode, unless a manual light override is set. */
       @media (prefers-color-scheme: dark) {
-        html:not([style*="color-scheme: light"]) .summary img {
+        :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .summary img {
           filter: brightness(50%);
         }
       }
@@ -778,30 +803,52 @@ export function renderHome(params: {
         border: 1px solid var(--border);
       }
 
-      .settings-overlay {
-        position: fixed;
-        inset: 0;
-        background: rgba(15, 23, 42, 0.38);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 1rem;
-        z-index: 200;
-      }
-
-      .settings-overlay[hidden] {
-        display: none;
-      }
-
-      .settings-panel {
-        width: min(640px, 92vw);
+      /* Native modal <dialog>s: the browser provides top layer, focus
+         containment, inert background and Esc handling. */
+      dialog.settings-panel,
+      dialog.shortcut-panel,
+      dialog.confirm-panel {
         background: var(--panel);
+        color: var(--ink);
         border: 1px solid var(--border);
         border-radius: 12px;
         box-shadow: var(--shadow);
         padding: 1rem 1.25rem;
+        overscroll-behavior: contain;
+      }
+
+      dialog.settings-panel::backdrop,
+      dialog.shortcut-panel::backdrop,
+      dialog.confirm-panel::backdrop {
+        background: rgba(15, 23, 42, 0.38);
+      }
+
+      /* Only set display on the open state so it can't override the closed one. */
+      dialog.settings-panel[open],
+      dialog.shortcut-panel[open] {
         display: grid;
+      }
+
+      .dialog-title {
+        margin: 0;
+        font-size: 1rem;
+        font-weight: 700;
+        letter-spacing: normal;
+      }
+
+      .settings-panel {
+        width: min(640px, 92vw);
         gap: 0.9rem;
+      }
+
+      .confirm-panel {
+        width: min(420px, 90vw);
+      }
+
+      .confirm-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 0.5rem;
       }
 
       .settings-header {
@@ -899,29 +946,8 @@ export function renderHome(params: {
         box-shadow: inset 0 -1px 0 rgba(15, 23, 42, 0.08);
       }
 
-      .shortcut-overlay {
-        position: fixed;
-        inset: 0;
-        background: rgba(15, 23, 42, 0.38);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 1rem;
-        z-index: 200;
-      }
-
-      .shortcut-overlay[hidden] {
-        display: none;
-      }
-
       .shortcut-panel {
         width: min(520px, 90vw);
-        background: var(--panel);
-        border: 1px solid var(--border);
-        border-radius: 12px;
-        box-shadow: var(--shadow);
-        padding: 1rem 1.25rem;
-        display: grid;
         gap: 0.8rem;
       }
 
@@ -1034,17 +1060,6 @@ export function renderHome(params: {
         }
       }
     </style>
-    <script>
-      // Apply saved light/dark override before first paint to avoid a flash.
-      (function () {
-        try {
-          var mode = localStorage.getItem("seymour-mode");
-          if (mode === "light" || mode === "dark") {
-            document.documentElement.style.colorScheme = mode;
-          }
-        } catch (e) {}
-      })();
-    </script>
   </head>
   <body>
     <header>
@@ -1062,19 +1077,18 @@ export function renderHome(params: {
             <span class="mode-toggle-thumb"></span>
           </span>
           <span class="mode-toggle-icon" aria-hidden="true">☾</span>
-          <input type="checkbox" id="mode-toggle-input" aria-label="Dark mode" />
+          <input type="checkbox" switch class="switch-input" id="mode-toggle-input" aria-label="Dark mode" />
         </label>
-        <button type="button" data-open-settings aria-label="Open settings">Settings</button>
+        <button type="button" data-open-settings command="show-modal" commandfor="settings-dialog">Settings</button>
       </div>
     </header>
-    <div class="settings-overlay" data-settings-overlay hidden>
-      <div class="settings-panel" role="dialog" aria-modal="true" aria-label="Settings" tabindex="-1">
+    <dialog class="settings-panel" id="settings-dialog" data-settings-dialog closedby="any" aria-labelledby="settings-title">
         <div class="settings-header">
           <div>
-            <strong>Settings</strong>
+            <h1 class="dialog-title" id="settings-title">Settings</h1>
             <p class="muted" style="margin: 0.15rem 0 0;">Manage feeds, imports, and refreshes.</p>
           </div>
-          <button type="button" data-close-settings aria-label="Close settings">Close</button>
+          <form method="dialog"><button aria-label="Close settings">Close</button></form>
         </div>
         <div class="settings-body">
           <div class="stack">
@@ -1144,7 +1158,7 @@ export function renderHome(params: {
               <span class="zen-toggle-track" id="zen-toggle-track">
                 <span class="zen-toggle-thumb"></span>
               </span>
-              <input type="checkbox" id="zen-mode-toggle" style="position:absolute;opacity:0;width:0;height:0;" />
+              <input type="checkbox" switch class="switch-input" id="zen-mode-toggle" />
               <span>
                 Zen mode
                 <span class="muted" style="display:block;font-size:0.85rem;font-weight:400;">Hide unread counts for a more tranquil reading experience.</span>
@@ -1156,7 +1170,7 @@ export function renderHome(params: {
               <label class="stack">
                 <span>Subscribe to a feed</span>
                 <div class="settings-input-row">
-                  <input type="url" name="url" class="text-input" placeholder="Add feed URL" aria-label="Feed URL" />
+                  <input type="url" name="url" class="text-input" placeholder="Add feed URL" aria-label="Feed URL" autofocus />
                   <button type="submit" class="primary">Subscribe</button>
                 </div>
               </label>
@@ -1174,13 +1188,11 @@ export function renderHome(params: {
             <button type="submit" title="Fetch all feeds">Refresh all</button>
           </form>
         </div>
-      </div>
-    </div>
-    <div class="shortcut-overlay" data-shortcut-overlay hidden>
-      <div class="shortcut-panel" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabindex="-1">
+    </dialog>
+    <dialog class="shortcut-panel" id="shortcuts-dialog" data-shortcuts-dialog closedby="any" aria-labelledby="shortcuts-title">
         <div class="shortcut-header">
-          <strong>Keyboard shortcuts</strong>
-          <button type="button" data-close-shortcuts aria-label="Close keyboard shortcuts">Close</button>
+          <h1 class="dialog-title" id="shortcuts-title">Keyboard shortcuts</h1>
+          <form method="dialog"><button aria-label="Close keyboard shortcuts">Close</button></form>
         </div>
         <p class="muted" style="margin: 0;">Quick commands to stay in flow.</p>
         <ul class="shortcut-list">
@@ -1238,8 +1250,16 @@ export function renderHome(params: {
           </li>
         </ul>
         <p class="shortcut-hint">Press <kbd>Esc</kbd> or <kbd>?</kbd> to close.</p>
-      </div>
-    </div>
+    </dialog>
+    <dialog class="confirm-panel" data-confirm-dialog closedby="any" aria-labelledby="confirm-title">
+      <form method="dialog" class="stack">
+        <h1 class="dialog-title" id="confirm-title" data-confirm-message>Are you sure?</h1>
+        <div class="confirm-actions">
+          <button value="cancel" autofocus>Cancel</button>
+          <button value="confirm" class="primary" data-confirm-accept>Confirm</button>
+        </div>
+      </form>
+    </dialog>
     <div class="layout">
       <section class="feeds" aria-label="Feeds">
         <div class="stack">
@@ -1261,7 +1281,7 @@ export function renderHome(params: {
               <summary aria-label="All feeds options">…</summary>
               <div class="menu-panel">
                 <div class="menu-actions">
-                  <form class="inline wide" method="post" action="/entries/mark-all" onsubmit="return confirm('Mark all entries as read?');">
+                  <form class="inline wide" method="post" action="/entries/mark-all" data-confirm="Mark all entries as read?" data-confirm-label="Mark all read">
                     <button type="submit">Mark all read</button>
                   </form>
                 </div>
@@ -1314,82 +1334,90 @@ export function renderHome(params: {
           });
         };
 
-        const settingsOverlay = document.querySelector("[data-settings-overlay]");
-        const settingsPanel =
-          settingsOverlay instanceof HTMLElement ? settingsOverlay.querySelector(".settings-panel") : null;
-        const openSettingsButton = document.querySelector("[data-open-settings]");
-        const closeSettingsButton =
-          settingsOverlay instanceof HTMLElement ? settingsOverlay.querySelector("[data-close-settings]") : null;
-        const feedUrlInput =
-          settingsOverlay instanceof HTMLElement ? settingsOverlay.querySelector('input[name="url"]') : null;
-
-        const shortcutsOverlay = document.querySelector("[data-shortcut-overlay]");
-        const shortcutsPanel = shortcutsOverlay instanceof HTMLElement ? shortcutsOverlay.querySelector(".shortcut-panel") : null;
-        const closeShortcutsButton =
-          shortcutsOverlay instanceof HTMLElement ? shortcutsOverlay.querySelector("[data-close-shortcuts]") : null;
-
-        const settingsVisible = () =>
-          settingsOverlay instanceof HTMLElement && !settingsOverlay.hasAttribute("hidden");
-
-        const shortcutsVisible = () =>
-          shortcutsOverlay instanceof HTMLElement && !shortcutsOverlay.hasAttribute("hidden");
-
-        const openSettings = () => {
-          if (!(settingsOverlay instanceof HTMLElement)) return;
-          settingsOverlay.removeAttribute("hidden");
-          if (settingsPanel instanceof HTMLElement) settingsPanel.focus({ preventScroll: true });
-          if (feedUrlInput instanceof HTMLElement) feedUrlInput.focus({ preventScroll: true });
-        };
-
-        const openShortcuts = () => {
-          if (!(shortcutsOverlay instanceof HTMLElement)) return;
-          shortcutsOverlay.removeAttribute("hidden");
-          if (shortcutsPanel instanceof HTMLElement) shortcutsPanel.focus({ preventScroll: true });
-        };
-
-        const closeSettings = () => {
-          if (!(settingsOverlay instanceof HTMLElement)) return;
-          settingsOverlay.setAttribute("hidden", "true");
-        };
-
-        const closeShortcuts = () => {
-          if (!(shortcutsOverlay instanceof HTMLElement)) return;
-          shortcutsOverlay.setAttribute("hidden", "true");
-        };
-
-        const toggleShortcuts = () => {
-          if (shortcutsVisible()) {
-            closeShortcuts();
-          } else {
-            openShortcuts();
+        // Only http(s) and same-origin relative links are allowed for entry links.
+        const safeHref = (value) => {
+          try {
+            const url = new URL(String(value || ""), window.location.href);
+            return url.protocol === "http:" || url.protocol === "https:" ? url.href : "#";
+          } catch {
+            return "#";
           }
         };
 
-        if (closeShortcutsButton instanceof HTMLElement) {
-          closeShortcutsButton.addEventListener("click", () => closeShortcuts());
+        const settingsDialog = document.querySelector("[data-settings-dialog]");
+        const shortcutsDialog = document.querySelector("[data-shortcuts-dialog]");
+        const openSettingsButton = document.querySelector("[data-open-settings]");
+
+        const isDialog = (el) => typeof HTMLDialogElement !== "undefined" && el instanceof HTMLDialogElement;
+        const shortcutsVisible = () => isDialog(shortcutsDialog) && shortcutsDialog.open;
+
+        const toggleShortcuts = () => {
+          if (!isDialog(shortcutsDialog)) return;
+          if (shortcutsDialog.open) {
+            shortcutsDialog.close();
+          } else {
+            shortcutsDialog.showModal();
+          }
+        };
+
+        // The Settings button opens its dialog declaratively (command="show-modal").
+        // Fallback for browsers without Invoker Commands.
+        if (
+          openSettingsButton instanceof HTMLElement &&
+          isDialog(settingsDialog) &&
+          !("command" in HTMLButtonElement.prototype)
+        ) {
+          openSettingsButton.addEventListener("click", () => settingsDialog.showModal());
         }
 
-        if (openSettingsButton instanceof HTMLElement) {
-          openSettingsButton.addEventListener("click", () => openSettings());
+        // Light dismiss: closedby="any" handles it natively. Fallback for browsers
+        // without closedby: close when both press and release land outside the box.
+        if (typeof HTMLDialogElement !== "undefined" && !("closedBy" in HTMLDialogElement.prototype)) {
+          const outside = (event, dialog) => {
+            const r = dialog.getBoundingClientRect();
+            return event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
+          };
+          for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+            let pressedOutside = false;
+            dialog.addEventListener("pointerdown", (event) => {
+              pressedOutside = outside(event, dialog);
+            });
+            dialog.addEventListener("pointerup", (event) => {
+              if (pressedOutside && outside(event, dialog)) dialog.close();
+            });
+          }
         }
 
-        if (closeSettingsButton instanceof HTMLElement) {
-          closeSettingsButton.addEventListener("click", () => closeSettings());
-        }
+        // Forms marked data-confirm ask through a styled <dialog> instead of the
+        // blocking window.confirm(). Cancel is autofocused as the safe action.
+        const confirmDialog = document.querySelector("[data-confirm-dialog]");
+        if (isDialog(confirmDialog)) {
+          const confirmMessage = confirmDialog.querySelector("[data-confirm-message]");
+          const confirmAccept = confirmDialog.querySelector("[data-confirm-accept]");
+          let pendingForm = null;
 
-        if (settingsOverlay instanceof HTMLElement) {
-          settingsOverlay.addEventListener("click", (event) => {
-            if (event.target === settingsOverlay) {
-              closeSettings();
+          document.addEventListener("submit", (event) => {
+            const form = event.target;
+            if (!(form instanceof HTMLFormElement) || !form.hasAttribute("data-confirm")) return;
+            event.preventDefault();
+            pendingForm = form;
+            if (confirmMessage) confirmMessage.textContent = form.dataset.confirm || "Are you sure?";
+            if (confirmAccept) {
+              confirmAccept.textContent = form.dataset.confirmLabel || "Confirm";
+              confirmAccept.classList.toggle("danger", form.hasAttribute("data-confirm-danger"));
+              confirmAccept.classList.toggle("primary", !form.hasAttribute("data-confirm-danger"));
             }
+            confirmDialog.returnValue = "";
+            confirmDialog.showModal();
           });
-        }
 
-        if (shortcutsOverlay instanceof HTMLElement) {
-          shortcutsOverlay.addEventListener("click", (event) => {
-            if (event.target === shortcutsOverlay) {
-              closeShortcuts();
-            }
+          confirmDialog.addEventListener("close", () => {
+            const form = pendingForm;
+            pendingForm = null;
+            const accepted = confirmDialog.returnValue === "confirm";
+            confirmDialog.returnValue = "";
+            // form.submit() skips the submit event, so this doesn't re-prompt.
+            if (accepted && form) form.submit();
           });
         }
 
@@ -1405,27 +1433,42 @@ export function renderHome(params: {
         // While a keyboard-initiated smooth scroll is in flight, the highlight
         // observer must not touch the pointer: mid-scroll it sees intermediate
         // entries and would overwrite the explicit navigation target. The guard
-        // stays up until scrolling has actually settled (no scroll events for a
-        // short quiet period) rather than for a fixed duration, because smooth
-        // scrolls of long entries or rapid repeated presses outlast any fixed
-        // timeout.
+        // stays up until scrolling has actually settled rather than for a fixed
+        // duration, because smooth scrolls of long entries or rapid repeated
+        // presses outlast any fixed timeout.
+        //
+        // Where supported, the browser's scrollend event says exactly when the
+        // scroll has come to rest. Elsewhere, fall back to "no scroll events
+        // for a short quiet period".
+        const supportsScrollEnd = "onscrollend" in window;
         const SCROLL_SETTLE_MS = 150;
+        // With scrollend, the quiet-period timer is only a safety net in case
+        // scrollend never arrives, so it can be much longer.
+        const SCROLL_SAFETY_MS = 1000;
         const SCROLL_START_GRACE_MS = 250;
         let scrollingToEntry = false;
         let scrollSettleTimer = null;
 
+        const clearScrollGuard = () => {
+          if (scrollSettleTimer !== null) clearTimeout(scrollSettleTimer);
+          scrollSettleTimer = null;
+          scrollingToEntry = false;
+        };
+
         const armScrollSettle = (ms) => {
           if (scrollSettleTimer !== null) clearTimeout(scrollSettleTimer);
-          scrollSettleTimer = setTimeout(() => {
-            scrollSettleTimer = null;
-            scrollingToEntry = false;
-          }, ms);
+          scrollSettleTimer = setTimeout(clearScrollGuard, ms);
         };
 
         const scrollSource = entriesContainer instanceof HTMLElement ? entriesContainer : window;
         scrollSource.addEventListener("scroll", () => {
-          if (scrollingToEntry) armScrollSettle(SCROLL_SETTLE_MS);
+          if (scrollingToEntry) armScrollSettle(supportsScrollEnd ? SCROLL_SAFETY_MS : SCROLL_SETTLE_MS);
         }, { passive: true });
+        if (supportsScrollEnd) {
+          scrollSource.addEventListener("scrollend", () => {
+            if (scrollingToEntry) clearScrollGuard();
+          });
+        }
 
         const setCurrent = (idx) => {
           entries.forEach((el, i) => el.classList.toggle("current", i === idx));
@@ -1708,24 +1751,41 @@ export function renderHome(params: {
               });
 
               const summaryPreview = entry.summary
-                ? entry.summary.replace(/<[^>]*>/g, " ").replace(/\\s+/g, " ").trim().slice(0, 320)
+                ? decodeHtmlEntities(entry.summary.replace(/<[^>]*>/g, " ")).replace(/\\s+/g, " ").trim().slice(0, 320)
                 : "";
 
-              const title = entry.title ? entry.title.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;") : "(untitled)";
-              const feedTitle = entry.feed_title ? entry.feed_title.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;") : entry.feed_url;
+              // Build with DOM APIs (textContent / attributes) so feed-supplied
+              // strings can never be interpreted as markup.
+              const header = document.createElement("header");
+              const feedLabel = document.createElement("span");
+              feedLabel.className = "feed";
+              feedLabel.textContent = decodeHtmlEntities(entry.feed_title || entry.feed_url || "");
+              const time = document.createElement("time");
+              time.dateTime = date || "";
+              time.textContent = dateStr;
+              header.append(feedLabel, time);
 
-              const rawSummary = entry.summary ? encodeURIComponent(entry.summary) : "";
-              const starClass = entry.starred_at ? " starred" : "";
-              const starLabel = entry.starred_at ? "Starred" : "Not starred";
-              article.innerHTML = \`
-                <header>
-                  <span class="feed">\${feedTitle}</span>
-                  <time datetime="\${date}">\${dateStr}</time>
-                </header>
-                <h3><span class="star-badge\${starClass}" aria-label="\${starLabel}">★</span><a href="\${entry.url || entry.feed_url}" target="_blank" rel="noreferrer">\${title}</a></h3>
-                \${summaryPreview ? \`<div class="summary" data-raw="\${rawSummary}">\${summaryPreview}</div>\` : ""}
-              \`;
-              
+              const heading = document.createElement("h3");
+              const starBadge = document.createElement("span");
+              starBadge.className = entry.starred_at ? "star-badge starred" : "star-badge";
+              starBadge.setAttribute("aria-label", entry.starred_at ? "Starred" : "Not starred");
+              starBadge.textContent = "★";
+              const link = document.createElement("a");
+              link.href = safeHref(entry.url || entry.feed_url);
+              link.target = "_blank";
+              link.rel = "noreferrer";
+              link.textContent = entry.title ? decodeHtmlEntities(entry.title) : "(untitled)";
+              heading.append(starBadge, link);
+              article.append(header, heading);
+
+              if (summaryPreview) {
+                const summary = document.createElement("div");
+                summary.className = "summary";
+                summary.dataset.raw = encodeURIComponent(entry.summary);
+                summary.textContent = summaryPreview;
+                article.append(summary);
+              }
+
               entriesSection.appendChild(article);
               
               // Register click handler
@@ -1779,18 +1839,14 @@ export function renderHome(params: {
         }
 
         window.addEventListener("keydown", (event) => {
-          if (settingsVisible()) {
-            if (event.key === "Escape") {
-              event.preventDefault();
-              closeSettings();
-            }
-            return;
-          }
+          // Esc closes open dialogs natively; just keep shortcuts from firing
+          // behind them (settings, confirmations, or any future dialog).
+          if (document.querySelector("dialog[open]:not([data-shortcuts-dialog])")) return;
 
           if (shortcutsVisible()) {
-            if (event.key === "Escape" || event.key === "?") {
+            if (event.key === "?") {
               event.preventDefault();
-              closeShortcuts();
+              shortcutsDialog.close();
             }
             return;
           }
@@ -2016,51 +2072,72 @@ export function renderHome(params: {
           }
         })();
 
-        // Light/dark mode toggle: overrides the OS preference when set,
-        // otherwise follows it (auto).
+        // <input switch> exposes switch semantics natively where supported;
+        // elsewhere set the role ourselves (the visuals are custom either way).
+        if (!("switch" in HTMLInputElement.prototype)) {
+          for (const el of document.querySelectorAll("input[type=checkbox][switch]")) {
+            el.setAttribute("role", "switch");
+          }
+        }
+
+        // Light/dark mode toggle. Two visible states: follow the OS, or the
+        // opposite of the OS. Flipping back to what the OS shows clears the
+        // override instead of pinning it, so the page follows the OS again.
         (() => {
           const input = document.getElementById("mode-toggle-input");
-          if (!(input instanceof HTMLInputElement)) return;
+          const meta = document.querySelector('meta[name="color-scheme"]');
+          if (!(input instanceof HTMLInputElement) || !meta) return;
 
-          const root = document.documentElement;
+          const STORAGE_KEY = "seymour-mode";
           const prefersDark =
             typeof window.matchMedia === "function"
               ? window.matchMedia("(prefers-color-scheme: dark)")
               : { matches: false, addEventListener() {} };
 
+          const systemMode = () => (prefersDark.matches ? "dark" : "light");
+
           const getSavedMode = () => {
             try {
-              const mode = localStorage.getItem("seymour-mode");
+              const mode = localStorage.getItem(STORAGE_KEY);
               return mode === "light" || mode === "dark" ? mode : null;
             } catch (e) {
               return null;
             }
           };
 
-          const syncThumb = () => {
-            const saved = getSavedMode();
-            input.checked = saved ? saved === "dark" : prefersDark.matches;
+          const render = (saved) => {
+            meta.setAttribute("content", saved ?? "light dark");
+            input.checked = (saved ?? systemMode()) === "dark";
           };
 
-          // Reflect the current effective mode in the slider position.
-          syncThumb();
+          render(getSavedMode());
 
           input.addEventListener("change", () => {
-            const mode = input.checked ? "dark" : "light";
-            root.style.colorScheme = mode;
+            const target = input.checked ? "dark" : "light";
+            const saved = target === systemMode() ? null : target;
+            // Apply even if storage is unavailable; persistence is best-effort.
+            render(saved);
             try {
-              localStorage.setItem("seymour-mode", mode);
+              if (saved) {
+                localStorage.setItem(STORAGE_KEY, saved);
+              } else {
+                localStorage.removeItem(STORAGE_KEY);
+              }
             } catch (e) {
               // Ignore localStorage errors
             }
           });
 
-          // While in auto mode, keep the slider in step with the OS.
-          prefersDark.addEventListener("change", () => {
-            if (!getSavedMode()) syncThumb();
+          // A stored override is kept even if the OS later matches it; the
+          // switch just tracks whatever is rendered.
+          prefersDark.addEventListener("change", () => render(getSavedMode()));
+
+          // Stay in sync with other tabs.
+          window.addEventListener("storage", (event) => {
+            if (event.key === STORAGE_KEY || event.key === null) render(getSavedMode());
           });
 
-          // Allow toggling via keyboard shortcut by flipping the slider.
+          // Allow toggling via keyboard shortcut by flipping the switch.
           window.__toggleMode = () => {
             input.checked = !input.checked;
             input.dispatchEvent(new Event("change"));
@@ -2277,8 +2354,11 @@ export function renderHome(params: {
             return blocks.join("");
           };
 
+      // Parse into an inert document: nothing loads or runs (no image fetches,
+      // no tracking pixels, no event handlers) until cleanse() has finished.
+      const inertDoc = document.implementation.createHTMLDocument("");
       const sanitize = (html) => {
-        const container = document.createElement("div");
+        const container = inertDoc.createElement("div");
         container.innerHTML = html || "";
         for (const child of Array.from(container.childNodes)) {
           cleanse(child);
@@ -2291,6 +2371,20 @@ export function renderHome(params: {
         }
         return formatPlainText(cleaned);
       };
+
+          // Second layer: where the Sanitizer API exists, let setHTML() enforce the
+          // same allowlist on insertion. Elsewhere the cleanse() output is used as is.
+          const sanitizerConfig = {
+            elements: [...allowedTags].map((tag) => tag.toLowerCase()),
+            attributes: ["href", "title", "src", "alt", "rel", "target", "loading"],
+          };
+          const insertSanitized = (el, html) => {
+            if (typeof el.setHTML === "function") {
+              el.setHTML(html, { sanitizer: sanitizerConfig });
+            } else {
+              el.innerHTML = html;
+            }
+          };
 
           // Defer until DOM ready to ensure summaries exist
           const hydrateSummaries = () => {
@@ -2312,7 +2406,7 @@ export function renderHome(params: {
                 })();
                 const rendered = sanitize(html);
                 if (rendered) {
-                  el.innerHTML = rendered;
+                  insertSanitized(el, rendered);
                 }
               } catch {
                 // Leave the existing preview content in place.
@@ -2358,7 +2452,7 @@ function renderEntries(entries: EntryView[], showAll: boolean) {
           <span class="feed">${escapeHtml(entry.feed_title ?? entry.feed_url)}</span>
           <time datetime="${escapeHtml(date ?? "")}">${displayDate}</time>
         </header>
-        <h3><span class="star-badge${entry.starred_at ? " starred" : ""}" aria-label="${entry.starred_at ? "Starred" : "Not starred"}">★</span><a href="${escapeAttr(entry.url ?? entry.feed_url)}" target="_blank" rel="noreferrer">${title}</a></h3>
+        <h3><span class="star-badge${entry.starred_at ? " starred" : ""}" aria-label="${entry.starred_at ? "Starred" : "Not starred"}">★</span><a href="${escapeAttr(safeHref(entry.url ?? entry.feed_url))}" target="_blank" rel="noreferrer">${title}</a></h3>
         ${summary ? `<div class="summary" data-raw="${escapeAttr(rawSummary)}">${summaryPreview}</div>` : ""}
       </article>
     `;
@@ -2394,11 +2488,11 @@ function renderFeedList(feeds: FeedWithCounts[], selectedFeedId?: number) {
                   </label>
                 </form>
                 <div class="menu-actions">
-                  <form class="inline wide" method="post" action="/feeds/${feed.id}/mark-read" onsubmit="return confirm('Mark all entries from this subscription as read?');">
+                  <form class="inline wide" method="post" action="/feeds/${feed.id}/mark-read" data-confirm="Mark all entries from this subscription as read?" data-confirm-label="Mark all read">
                     <button type="submit">Mark all read</button>
                   </form>
                   <button type="submit" class="primary" form="feed-update-${feed.id}">Save</button>
-                  <form class="inline" method="post" action="/feeds/${feed.id}/delete" onsubmit="return confirm('Remove this subscription?');">
+                  <form class="inline" method="post" action="/feeds/${feed.id}/delete" data-confirm="Remove this subscription?" data-confirm-label="Remove" data-confirm-danger>
                     <button type="submit" class="danger">Delete</button>
                   </form>
                 </div>
@@ -2438,6 +2532,17 @@ function escapeHtml(input: string) {
 
 function escapeAttr(input: string) {
   return escapeHtml(input).replace(/`/g, "&#96;");
+}
+
+// Entry links come from untrusted feeds: only allow absolute http(s) URLs.
+export function safeHref(input: string | null | undefined): string {
+  try {
+    const value = String(input ?? "").trim();
+    const { protocol } = new URL(value);
+    return protocol === "http:" || protocol === "https:" ? value : "#";
+  } catch {
+    return "#";
+  }
 }
 
 function formatText(input: string | null | undefined) {

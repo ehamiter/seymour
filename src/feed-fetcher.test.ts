@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import "./test/setup";
-import { __test__, parseRetryAfter } from "./feed-fetcher";
+import { __test__, fetchWithTimeout, parseRetryAfter } from "./feed-fetcher";
 import { db, ensureFeed, findFeedById } from "./db";
 
 const { fetchAndStore } = __test__;
@@ -145,5 +145,31 @@ describe("fetchAndStore", () => {
     expect(backoffMs).not.toBeNull();
     expect(backoffMs!).toBeGreaterThan(4 * 60 * 1000);
     expect(backoffMs!).toBeLessThanOrEqual(6 * 60 * 1000);
+  });
+});
+
+describe("fetchWithTimeout", () => {
+  it("rejects with a TimeoutError when the server is too slow", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: () => new Promise<Response>((resolve) => setTimeout(() => resolve(new Response("late")), 1000)),
+    });
+    try {
+      const err = await fetchWithTimeout(`http://localhost:${server.port}/`, {}, 50).catch((e) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).name).toBe("TimeoutError");
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  it("returns the response when it arrives in time", async () => {
+    const server = Bun.serve({ port: 0, fetch: () => new Response("ok") });
+    try {
+      const res = await fetchWithTimeout(`http://localhost:${server.port}/`, {}, 1000);
+      expect(await res.text()).toBe("ok");
+    } finally {
+      server.stop(true);
+    }
   });
 });

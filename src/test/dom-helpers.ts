@@ -4,6 +4,8 @@ type DomOptions = {
   fetchImpl?: typeof fetch;
   openImpl?: typeof open;
   intersectionObserverImpl?: typeof IntersectionObserver;
+  /** Runs after the document is written but before its scripts execute. */
+  beforeScripts?: (window: Window) => void;
 };
 
 export function mountHtmlDocument(html: string, options: DomOptions = {}) {
@@ -18,6 +20,8 @@ export function mountHtmlDocument(html: string, options: DomOptions = {}) {
     HTMLTextAreaElement: (globalThis as any).HTMLTextAreaElement,
     HTMLAnchorElement: (globalThis as any).HTMLAnchorElement,
     HTMLButtonElement: (globalThis as any).HTMLButtonElement,
+    HTMLDialogElement: (globalThis as any).HTMLDialogElement,
+    HTMLFormElement: (globalThis as any).HTMLFormElement,
     DocumentFragment: (globalThis as any).DocumentFragment,
     Event: (globalThis as any).Event,
     KeyboardEvent: (globalThis as any).KeyboardEvent,
@@ -54,6 +58,8 @@ export function mountHtmlDocument(html: string, options: DomOptions = {}) {
   (globalThis as any).HTMLTextAreaElement = window.HTMLTextAreaElement as any;
   (globalThis as any).HTMLAnchorElement = window.HTMLAnchorElement as any;
   (globalThis as any).HTMLButtonElement = window.HTMLButtonElement as any;
+  (globalThis as any).HTMLDialogElement = window.HTMLDialogElement as any;
+  (globalThis as any).HTMLFormElement = window.HTMLFormElement as any;
   (globalThis as any).DocumentFragment = window.DocumentFragment as any;
   (globalThis as any).Event = window.Event as any;
   (globalThis as any).KeyboardEvent = window.KeyboardEvent as any;
@@ -69,6 +75,8 @@ export function mountHtmlDocument(html: string, options: DomOptions = {}) {
 
   window.document.write(html);
   window.document.close();
+
+  options.beforeScripts?.(window);
 
   for (const scriptEl of window.document.querySelectorAll("script")) {
     if (scriptEl.textContent) {
@@ -90,6 +98,8 @@ export function mountHtmlDocument(html: string, options: DomOptions = {}) {
     (globalThis as any).HTMLTextAreaElement = previous.HTMLTextAreaElement;
     (globalThis as any).HTMLAnchorElement = previous.HTMLAnchorElement;
     (globalThis as any).HTMLButtonElement = previous.HTMLButtonElement;
+    (globalThis as any).HTMLDialogElement = previous.HTMLDialogElement;
+    (globalThis as any).HTMLFormElement = previous.HTMLFormElement;
     (globalThis as any).DocumentFragment = previous.DocumentFragment;
     (globalThis as any).Event = previous.Event;
     (globalThis as any).KeyboardEvent = previous.KeyboardEvent;

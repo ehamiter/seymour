@@ -38,6 +38,59 @@ describe("renderHome", () => {
     feed_url: "https://example.com/feed",
   };
 
+  it("neutralizes non-http(s) entry links when server rendering", () => {
+    const html = renderHome({
+      entries: [{ ...baseEntry, url: "javascript:alert(1)" }],
+      feeds: [baseFeed],
+      flash: null,
+    });
+
+    expect(html).not.toContain("javascript:alert(1)");
+    expect(html).toContain('href="#"');
+  });
+
+  it("renders infinite-scroll entries as text, not markup", async () => {
+    const hostile = {
+      ...baseEntry,
+      id: 2,
+      sort_key: 1,
+      url: "javascript:alert(1)",
+      title: '<img src=x onerror="alert(1)">',
+      feed_title: '"><b>bold</b>',
+      summary: "<p>Hello &amp; welcome</p>",
+    };
+    const fetchMock = (async (input: RequestInfo | URL) => {
+      if (String(input).startsWith("/entries?")) {
+        return new Response(JSON.stringify([hostile]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(null, { status: 204 });
+    }) as any;
+
+    const ctx = mountHtmlDocument(
+      renderHome({ entries: [baseEntry], feeds: [baseFeed], flash: null }),
+      { fetchImpl: fetchMock },
+    );
+    try {
+      // 'j' on the last entry triggers loading the next page.
+      ctx.window.dispatchEvent(new ctx.window.KeyboardEvent("keydown", { key: "j" }));
+      for (let i = 0; i < 10; i += 1) await new Promise((r) => setTimeout(r, 0));
+
+      const article = ctx.document.querySelector<HTMLElement>('article[data-entry-id="2"]');
+      expect(article).not.toBeNull();
+      expect(article!.querySelector("img")).toBeNull();
+      expect(article!.querySelector("b")).toBeNull();
+      const link = article!.querySelector<HTMLAnchorElement>("h3 a");
+      expect(link?.getAttribute("href")).toBe("#");
+      expect(link?.textContent).toBe('<img src=x onerror="alert(1)">');
+      expect(article!.querySelector(".feed")?.textContent).toBe('"><b>bold</b>');
+    } finally {
+      ctx.restore();
+    }
+  });
+
   it("decodes HTML entities in entry titles when rendering", () => {
     const html = renderHome({
       entries: [baseEntry],

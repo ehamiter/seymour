@@ -102,6 +102,7 @@ function isLocalOrTimeoutError(err: Error): boolean {
   const name = err.name.toLowerCase();
   return (
     name === "aborterror" ||
+    name === "timeouterror" ||
     msg.includes("aborted") ||
     msg.includes("timeout") ||
     msg.includes("network") ||
@@ -199,14 +200,9 @@ export function parseRetryAfter(value: string | null): number | null {
   return delta > 0 ? delta : null;
 }
 
-export async function fetchWithTimeout(url: string, init: RequestInit, timeout: number) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+export async function fetchWithTimeout(url: string, init: RequestInit, timeout: number): Promise<Response> {
+  // Rejects with a "TimeoutError" DOMException once `timeout` ms elapse.
+  return fetch(url, { ...init, signal: AbortSignal.timeout(timeout) });
 }
 
 export const __test__ = {

@@ -15,13 +15,15 @@ Seymour is a lightweight, single-binary RSS/Atom reader built on Bun and SQLite.
 - SQLite-backed storage (default database at `data/reader.sqlite`).
 - Add feeds one-by-one or import OPML; edit or delete subscriptions at any time.
 - Unread-focused UI with per-feed filtering, inline mark-as-read, mark-above-as-read, and “mark all read” (global or per-subscription).
-- Safe rendering of feed summaries (sanitized; malformed markup won’t break the UI).
+- Safe rendering of feed summaries (sanitized; malformed markup won’t break the UI). Summaries are parsed in an inert document, so images and tracking pixels don’t load before they’re cleaned, and browsers with the Sanitizer API (`setHTML()`) enforce the same allowlist again on insertion. Entry links that aren’t `http(s)` are neutralized.
 - Summary formatting preserves intended line breaks and list structure while smoothing out awkward link-only breaks.
 - Manual refresh trigger alongside automatic background fetching.
 - Optional Basic Auth via `APP_PASSWORD` for shared deployments.
 - **Modern theming system** with 12 predefined color schemes from the [12-bit rainbow palette](https://iamkate.com/data/12-bit-rainbow/) (Red, Pink, Coral, Orange, Yellow, Lime, Green, Teal, Cyan, Azure, Blue, Purple) plus custom color support using OKLCH color space for perceptually uniform colors across light and dark modes.
 - **Infinite scroll** – automatically loads more articles as you navigate, so you can seamlessly work through hundreds or thousands of feeds.
 - **Zen mode** – hides all unread counts so reading feels like a calm river rather than an inbox to drain. Toggle in Settings or press `z`.
+- **Light/dark mode** follows your OS by default. The header switch (or `d`) flips to the opposite scheme; flipping back returns to following the OS rather than pinning a choice. The choice syncs across open tabs.
+- **Native dialogs** – Settings, the shortcuts list, and “are you sure?” prompts are native modal `<dialog>`s: focus stays inside while open, `Esc` closes them, and clicking the backdrop dismisses them.
 - **Favorites** – press `s` on any entry to star it; starred entries are collected under **Favorites** at the top of the sidebar. Press `f` to jump there from anywhere.
 
 ## Default Shortcuts
@@ -38,10 +40,12 @@ Seymour is a lightweight, single-binary RSS/Atom reader built on Bun and SQLite.
 | `s` | Save current entry to favorites |
 | `f` | Go to favorites |
 | `z` | Toggle zen mode |
-| `?` | Toggle the shortcuts overlay |
+| `d` | Toggle light/dark mode |
+| `?` | Toggle the shortcuts dialog |
 
 ## Requirements
 - [Bun](https://bun.sh/) runtime.
+- A current browser. Newer platform features (`closedby`, Invoker Commands, `scrollend`, `setHTML()`, `<input switch>`) are used where available, with small built-in fallbacks elsewhere.
 - SQLite is bundled with Bun; no extra services required.
 
 ## Quick start

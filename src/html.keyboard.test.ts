@@ -129,18 +129,59 @@ describe("keyboard shortcuts", () => {
     }
   });
 
-  it("toggles the shortcuts overlay with ? and Escape", () => {
+  it("toggles the shortcuts dialog with ?", () => {
     const html = renderHome({ entries, feeds: [feed] });
     const ctx = mountHtmlDocument(html);
     try {
-      const overlay = ctx.document.querySelector<HTMLElement>("[data-shortcut-overlay]");
-      expect(overlay?.hasAttribute("hidden")).toBe(true);
+      const dialog = ctx.document.querySelector<HTMLDialogElement>("dialog[data-shortcuts-dialog]");
+      expect(dialog).not.toBeNull();
+      expect(dialog?.open).toBe(false);
+      // Esc and click-outside are handled natively via closedby="any".
+      expect(dialog?.getAttribute("closedby")).toBe("any");
 
       ctx.window.dispatchEvent(new ctx.window.KeyboardEvent("keydown", { key: "?" }));
-      expect(overlay?.hasAttribute("hidden")).toBe(false);
+      expect(dialog?.open).toBe(true);
 
-      ctx.window.dispatchEvent(new ctx.window.KeyboardEvent("keydown", { key: "Escape" }));
-      expect(overlay?.hasAttribute("hidden")).toBe(true);
+      ctx.window.dispatchEvent(new ctx.window.KeyboardEvent("keydown", { key: "?" }));
+      expect(dialog?.open).toBe(false);
+    } finally {
+      ctx.restore();
+    }
+  });
+
+  it("asks for confirmation in a dialog before submitting destructive forms", () => {
+    const html = renderHome({ entries, feeds: [feed] });
+    const ctx = mountHtmlDocument(html);
+    try {
+      const dialog = ctx.document.querySelector<HTMLDialogElement>("dialog[data-confirm-dialog]");
+      const form = ctx.document.querySelector<HTMLFormElement>('form[action="/feeds/1/delete"]');
+      expect(dialog).not.toBeNull();
+      expect(form).not.toBeNull();
+      expect(form?.hasAttribute("onsubmit")).toBe(false);
+
+      let submitted = 0;
+      form!.submit = () => {
+        submitted += 1;
+      };
+
+      const submitEvent = new ctx.window.Event("submit", { bubbles: true, cancelable: true });
+      form!.dispatchEvent(submitEvent);
+      expect(submitEvent.defaultPrevented).toBe(true);
+      expect(dialog?.open).toBe(true);
+      expect(dialog?.querySelector("[data-confirm-message]")?.textContent).toBe("Remove this subscription?");
+
+      // Shortcuts don't fire behind the open dialog.
+      const before = ctx.document.querySelector(".entry.current")?.getAttribute("data-entry-id") ?? null;
+      ctx.window.dispatchEvent(new ctx.window.KeyboardEvent("keydown", { key: "j" }));
+      expect(ctx.document.querySelector(".entry.current")?.getAttribute("data-entry-id") ?? null).toBe(before);
+
+      // Dismissing (Esc / Cancel / click outside) leaves the form alone.
+      dialog!.close("cancel");
+      expect(submitted).toBe(0);
+
+      form!.dispatchEvent(new ctx.window.Event("submit", { bubbles: true, cancelable: true }));
+      dialog!.close("confirm");
+      expect(submitted).toBe(1);
     } finally {
       ctx.restore();
     }
@@ -176,21 +217,30 @@ describe("keyboard shortcuts", () => {
     }
   });
 
-  it("toggles dark mode with the 'd' key and persists the choice", () => {
+  it("toggles dark mode with the 'd' key and can return to the system setting", () => {
     const html = renderHome({ entries, feeds: [feed] });
     const ctx = mountHtmlDocument(html);
     try {
-      const root = ctx.document.documentElement;
+      const meta = ctx.document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+      const input = ctx.document.querySelector<HTMLInputElement>("#mode-toggle-input");
+      const system = ctx.window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      const opposite = system === "dark" ? "light" : "dark";
 
-      ctx.window.dispatchEvent(new ctx.window.KeyboardEvent("keydown", { key: "d" }));
-      const after = root.style.colorScheme;
-      expect(after === "dark" || after === "light").toBe(true);
-      expect(ctx.window.localStorage.getItem("seymour-mode")).toBe(after);
+      // Default: follow the OS, nothing stored.
+      expect(meta?.getAttribute("content")).toBe("light dark");
+      expect(ctx.window.localStorage.getItem("seymour-mode")).toBeNull();
+      expect(input?.checked).toBe(system === "dark");
 
-      // Toggling again flips to the opposite mode and updates storage.
+      // First toggle pins the opposite of what is shown.
       ctx.window.dispatchEvent(new ctx.window.KeyboardEvent("keydown", { key: "d" }));
-      expect(root.style.colorScheme).not.toBe(after);
-      expect(ctx.window.localStorage.getItem("seymour-mode")).toBe(root.style.colorScheme);
+      expect(meta?.getAttribute("content")).toBe(opposite);
+      expect(ctx.window.localStorage.getItem("seymour-mode")).toBe(opposite);
+      expect(input?.checked).toBe(opposite === "dark");
+
+      // Toggling back clears the override instead of pinning the OS value.
+      ctx.window.dispatchEvent(new ctx.window.KeyboardEvent("keydown", { key: "d" }));
+      expect(meta?.getAttribute("content")).toBe("light dark");
+      expect(ctx.window.localStorage.getItem("seymour-mode")).toBeNull();
     } finally {
       ctx.restore();
     }
@@ -246,6 +296,63 @@ describe("keyboard shortcuts", () => {
       ctx.restore();
     }
   });
+  it("releases the scroll guard on scrollend where the browser supports it", async () => {
+    const threeEntries = [
+      ...entries,
+      { ...entries[1], id: 23, guid: "third", url: "https://example.com/third", title: "Third entry", sort_key: 0 },
+    ];
+    const html = renderHome({ entries: threeEntries, feeds: [feed] });
+
+    const callbacks: IntersectionObserverCallback[] = [];
+    class CapturingObserver {
+      constructor(cb: IntersectionObserverCallback) {
+        callbacks.push(cb);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    }
+
+    const ctx = mountHtmlDocument(html, {
+      intersectionObserverImpl: CapturingObserver as any,
+      // Pretend the browser supports scrollend.
+      beforeScripts: (win) => {
+        (win as any).onscrollend = null;
+      },
+    });
+    try {
+      const container = ctx.document.querySelector<HTMLElement>("section.entries")!;
+      const entryEls = Array.from(ctx.document.querySelectorAll<HTMLElement>("article.entry"));
+      const rect = (top: number, height: number) =>
+        ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON() {} }) as DOMRect;
+      container.getBoundingClientRect = () => rect(0, 600);
+      entryEls.forEach((el, i) => {
+        el.getBoundingClientRect = () => rect(i * 300, 300);
+      });
+      const highlightCallback = callbacks[1]!;
+
+      ctx.window.dispatchEvent(new ctx.window.KeyboardEvent("keydown", { key: "j" }));
+      expect(entryEls[1].classList.contains("current")).toBe(true);
+
+      // A pause in scroll events longer than the fallback quiet period does not
+      // release the guard while scrollend is available.
+      container.dispatchEvent(new ctx.window.Event("scroll"));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      highlightCallback([], {} as IntersectionObserver);
+      expect(entryEls[1].classList.contains("current")).toBe(true);
+
+      // scrollend releases it immediately.
+      container.dispatchEvent(new ctx.window.Event("scrollend"));
+      highlightCallback([], {} as IntersectionObserver);
+      expect(entryEls[0].classList.contains("current")).toBe(true);
+    } finally {
+      ctx.restore();
+    }
+  });
+
   it("keeps the keyboard target when the highlight observer fires mid-scroll", async () => {
     const threeEntries = [
       ...entries,
